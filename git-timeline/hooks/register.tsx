@@ -12,6 +12,7 @@ import type {
 
 const PANE = 'git-timeline'
 const FIELD = '\u001f'
+const RECORD = '\u001e'
 const COMMIT_LIMIT = 60
 const REFRESH_MS = 20_000
 const GIT_TIMEOUT_MS = 10_000
@@ -21,7 +22,7 @@ const MAX_DIFF_LINES = 400
 const commits = atom(
   { plugin: 'git-timeline', key: 'commits' } as const,
   [] as GitCommit[],
-  { shape: 'commits-1' },
+  { shape: 'commits-2' },
 )
 
 const branch = atom(
@@ -154,18 +155,24 @@ let refreshing = false
 let toggleToken = 0
 let diffToken = 0
 
-function parseCommits(stdout: string): GitCommit[] {
+export function parseCommits(stdout: string): GitCommit[] {
   return stdout
-    .split('\n')
-    .filter(line => line.length > 0)
-    .map(line => {
-      const parts = line.split(FIELD)
+    .split(RECORD)
+    // 提交之间还有一个换行；正文本身可以跨行。
+    .map(chunk => chunk.replace(/^[\r\n]+/, ''))
+    .filter(chunk => chunk.length > 0)
+    .map(chunk => {
+      const parts = chunk.split(FIELD)
       return {
         hash: parts[0] ?? '',
         short: parts[1] ?? '',
         date: parts[2] ?? '',
         author: parts[3] ?? '',
-        subject: parts.slice(4).join(FIELD),
+        subject: parts[4] ?? '',
+        body: parts
+          .slice(5)
+          .join(FIELD)
+          .replace(/\s+$/, ''),
       }
     })
 }
@@ -503,7 +510,7 @@ async function refresh($: EngineInterface, fallbackCwd?: string) {
       'log',
       '-n',
       String(COMMIT_LIMIT),
-      `--pretty=format:%H${FIELD}%h${FIELD}%ad${FIELD}%an${FIELD}%s`,
+      `--pretty=format:%H${FIELD}%h${FIELD}%ad${FIELD}%an${FIELD}%s${FIELD}%b${RECORD}`,
       '--date=format:%m-%d %H:%M',
     ])
     if (log.exitCode !== 0) {
@@ -1020,21 +1027,49 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {list.map(commit => (
             <Box key={commit.hash} flexDirection="column">
-              <Box flexDirection="row" justifyContent="space-between" gap={2}>
-                <Button
-                  key={`commit:${commit.hash}`}
-                  plain
-                  onPress={() => toggle($, commit.hash)}
+              <Box key={`row:${commit.hash}`} flexDirection="column">
+                <Box
+                  flexDirection="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  gap={2}
+                  flexWrap="nowrap"
                 >
-                  <Text dimColor mono>
-                    {commit.short}
+                  <Box flexShrink={1} minWidth={0} overflow="hidden">
+                    <Button
+                      key={`commit:${commit.hash}`}
+                      plain
+                      onPress={() => toggle($, commit.hash)}
+                    >
+                      <Text dimColor mono>
+                        {commit.short}
+                      </Text>
+                      <Text>  </Text>
+                      <Text wrap="truncate-end" hover={{ underline: true }}>
+                        {commit.subject}
+                      </Text>
+                    </Button>
+                  </Box>
+                  <Box flexDirection="row" gap={2} flexShrink={0}>
+                    <Text dimColor>{commit.author}</Text>
+                    <Text dimColor>{commit.date}</Text>
+                  </Box>
+                </Box>
+                {/* 悬停在提交行上时，在行下方展开完整提交信息（含正文）。 */}
+                <Box
+                  display="none"
+                  hover={{ display: 'flex' }}
+                  flexDirection="column"
+                  marginLeft={2}
+                  paddingX={1}
+                  borderStyle="round"
+                  borderDimColor
+                >
+                  <Text weight="semibold">{commit.subject}</Text>
+                  {commit.body.length > 0 && <Text>{commit.body}</Text>}
+                  <Text dimColor>
+                    {`${commit.hash}  ${commit.author}  ${commit.date}`}
                   </Text>
-                  <Text>  </Text>
-                  <Text wrap="truncate-end">{commit.subject}</Text>
-                </Button>
-                <Box flexDirection="row" gap={2} flexShrink={0}>
-                  <Text dimColor>{commit.author}</Text>
-                  <Text dimColor>{commit.date}</Text>
                 </Box>
               </Box>
               {openHash === commit.hash && (

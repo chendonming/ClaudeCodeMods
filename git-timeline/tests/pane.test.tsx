@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   absolutePath,
   buildRows,
+  parseCommits,
   parseStatus,
   parseWorktrees,
 } from '../hooks/register'
@@ -38,7 +39,7 @@ test('提交行在右侧显示作者与日期列', async ($, on) => {
       return {
         value: {
           value: {
-            shape: 'commits-1',
+            shape: 'commits-2',
             value: [
               {
                 hash: 'abc123def',
@@ -46,6 +47,7 @@ test('提交行在右侧显示作者与日期列', async ($, on) => {
                 date: '12-03 14:30',
                 author: '阿明',
                 subject: '增加作者列',
+                body: '为了在提交行右侧显示作者。',
               },
               {
                 hash: 'def456abc',
@@ -53,6 +55,7 @@ test('提交行在右侧显示作者与日期列', async ($, on) => {
                 date: '12-02 09:05',
                 author: 'chen',
                 subject: '修复空态',
+                body: '',
               },
             ],
           },
@@ -73,6 +76,48 @@ test('提交行在右侧显示作者与日期列', async ($, on) => {
     )
     await ui.unmount()
   }
+})
+
+test('悬停卡片包含完整标题、正文与提交信息', async ($, on) => {
+  const hovered = {
+    hash: 'abc123def4567890abcdef',
+    short: 'abc123d',
+    date: '12-03 14:30',
+    author: '阿明',
+    subject: '一个很长很长、长到需要在行内用省略号截断的提交标题',
+    body: '第一段正文\n第二段正文',
+  }
+
+  on('state.get', (_, e) => {
+    if (e.key === 'commits') {
+      return {
+        value: {
+          value: { shape: 'commits-2', value: [hovered] },
+          version: 1,
+        },
+      }
+    }
+    return { value: { value: undefined, version: 0 } }
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect(
+    (await ui.find({ type: 'Text', text: '第一段正文\n第二段正文' }))?.text,
+  ).toBe('第一段正文\n第二段正文')
+  expect(
+    (
+      await ui.find({
+        type: 'Text',
+        text: 'abc123def4567890abcdef  阿明  12-03 14:30',
+      })
+    )?.text,
+  ).toBe('abc123def4567890abcdef  阿明  12-03 14:30')
+  // 标题在行内与悬停卡片中各出现一次。
+  expect(
+    (await ui.findAll({ type: 'Text', text: hovered.subject })).length,
+  ).toBe(2)
+  await ui.unmount()
 })
 
 test('提交文件打开方式在内容与 diff 之间切换', async $ => {
@@ -129,6 +174,7 @@ const COMMIT = {
   date: '12-03 14:30',
   author: '阿明',
   subject: '增加作者列',
+  body: '',
 }
 
 test('内容模式下点击文件在客户端 Files 面板打开', async ($, on) => {
@@ -138,7 +184,7 @@ test('内容模式下点击文件在客户端 Files 面板打开', async ($, on)
     switch (e.key) {
       case 'commits':
         return {
-          value: { value: { shape: 'commits-1', value: [COMMIT] }, version: 1 },
+          value: { value: { shape: 'commits-2', value: [COMMIT] }, version: 1 },
         }
       case 'expanded':
         return {
@@ -183,7 +229,7 @@ test('diff 模式下点击文件在面板内显示该提交的 diff', async ($, 
   const runs: string[][] = []
   // 只给尚未写入的值播种；写入交给引擎底层的 state，页面才会重绘。
   const seeds = new Map<string, { value: unknown; version: number }>([
-    ['commits', { value: { shape: 'commits-1', value: [COMMIT] }, version: 1 }],
+    ['commits', { value: { shape: 'commits-2', value: [COMMIT] }, version: 1 }],
     [
       'expanded',
       { value: { shape: 'expanded-1', value: COMMIT.hash }, version: 1 },
@@ -251,6 +297,23 @@ test('diff 模式下点击文件在面板内显示该提交的 diff', async ($, 
   await ui.press({ key: 'open:src/a.ts' })
   expect(await ui.find({ type: 'Text', text: '+new line' })).toBeUndefined()
   await ui.unmount()
+})
+
+test('parseCommits 解析跨行正文并按记录分隔', () => {
+  const FS = '\u001f'
+  const RS = '\u001e'
+  const stdout = [
+    `aaa111${FS}aaa111${FS}12-03 14:30${FS}阿明${FS}标题一${FS}正文第一行\n正文第二行\n`,
+    RS,
+    `\nbbb222${FS}bbb222${FS}12-02 09:05${FS}chen${FS}标题二${FS}${RS}`,
+  ].join('')
+
+  const list = parseCommits(stdout)
+
+  expect(list.map(one => `${one.short}|${one.subject}|${one.body}`)).toEqual([
+    'aaa111|标题一|正文第一行\n正文第二行',
+    'bbb222|标题二|',
+  ])
 })
 
 test('parseStatus 拆出暂存、未暂存与未跟踪条目', () => {
@@ -332,7 +395,7 @@ test('点击 AI 提交直接运行 /git-commit 命令', async ($, on) => {
   on('session.cwd', () => ({ value: '/repo' }))
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
-    toasts.push(String(e.message ?? e.text ?? ''))
+    toasts.push(String(e.text ?? ''))
     return { value: undefined }
   })
   on('command.run', { command: 'git-commit' }, (_, e) => {

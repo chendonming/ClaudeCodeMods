@@ -4,6 +4,8 @@ export type GitCommit = {
   date: string
   author: string
   subject: string
+  /** 标题之后的正文，保留原始换行；没有正文时为空串。 */
+  body: string
 }
 
 export type GitFileChange = {
