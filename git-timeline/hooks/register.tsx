@@ -664,26 +664,10 @@ async function commitChanges($: EngineInterface, text?: string) {
 async function aiCommit($: EngineInterface) {
   if (await read($, changeBusy)) return
   if (await read($, aiSubmit)) return
-  const cwd = (await read($, selected)) || (await $.session.cwd())
   await update($, aiSubmit, () => true)
   try {
-    const result = await $.prompt.submit({
-      text: [
-        `请为 ${cwd} 的改动生成提交信息并提交：`,
-        '1. 运行 git status --short 和 git diff --cached，查看当前暂存内容；',
-        '2. 如果暂存区为空，先运行 git add -A 暂存全部改动；如果没有任何改动，说明没有可提交内容并结束；',
-        '3. 写一条简洁的中文提交信息（第一行不超过 72 个字符，必要时补充正文）；',
-        '4. 运行 git commit -m <提交信息> 完成提交。',
-        '不要修改任何文件。',
-      ].join('\n'),
-      asUser: true,
-    })
-    if ('drop' in result) {
-      await update($, aiSubmit, () => false)
-      $.ui.toast('AI 提交请求未发出')
-    } else {
-      $.ui.toast('已发送到对话，等待 AI 提交')
-    }
+    await $.command.run({ command: 'git-commit' })
+    $.ui.toast('已调用 /git-commit，等待 AI 提交')
   } catch (error) {
     await update($, aiSubmit, () => false)
     $.ui.toast(`AI 提交失败：${String(error)}`)
@@ -1001,13 +985,11 @@ export const register: Register = on => {
 
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-            <Text weight="semibold">提交</Text>
             <Box flexGrow={1} minWidth={12}>
               <Input
                 key="commit-message"
                 placeholder="提交信息"
                 value={message}
-                submitLabel="回车"
                 onInput={value => update($, commitMessage, () => value)}
                 onSubmit={value => commitChanges($, value)}
               />

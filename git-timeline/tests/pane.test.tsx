@@ -311,8 +311,8 @@ test('工作区显示暂存/未暂存文件与提交入口', async ($, on) => {
   await ui.unmount()
 })
 
-test('点击 AI 提交把生成与提交指令发送到对话', async ($, on) => {
-  const submitted: string[] = []
+test('点击 AI 提交直接运行 /git-commit 命令', async ($, on) => {
+  const commands: string[] = []
   const stored = new Map<string, { value: unknown; version: number }>([
     ['selected', { value: { shape: 'selected-1', value: '/repo' }, version: 1 }],
   ])
@@ -330,18 +330,21 @@ test('点击 AI 提交把生成与提交指令发送到对话', async ($, on) =>
     return { value: { isSet: true, version } }
   })
   on('session.cwd', () => ({ value: '/repo' }))
-  on('ui.toast', () => ({ value: undefined }))
-  on('prompt.submit', (_, e) => {
-    submitted.push(e.text)
-    return { text: e.text }
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.message ?? e.text ?? ''))
+    return { value: undefined }
+  })
+  on('command.run', { command: 'git-commit' }, (_, e) => {
+    commands.push(e.command)
+    return { text: '' }
   })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'ai-commit' })
 
-  expect(submitted.length).toBe(1)
-  expect(submitted[0]).toContain('git commit -m')
-  expect(submitted[0]).toContain('/repo')
+  expect(commands).toEqual(['git-commit'])
+  expect(toasts).toEqual(['已调用 /git-commit，等待 AI 提交'])
   await ui.unmount()
 })
 
