@@ -899,6 +899,7 @@ export const register: Register = on => {
             <Button
               key={key}
               plain
+              dimColor
               onPress={() => applyChange($, row.path, isStaged)}
             >
               {action}
@@ -918,6 +919,7 @@ export const register: Register = on => {
           <Button
             key={key}
             plain
+            dimColor
             onPress={() =>
               applyChange(
                 $,
@@ -956,41 +958,64 @@ export const register: Register = on => {
               void switchWorktree($, value)
             }}
           />
-          <Button key="pull-one" plain onPress={() => pullOne($)}>
+          <Button key="pull-one" plain dimColor onPress={() => pullOne($)}>
             {pullingNow ? '拉取中…' : '拉取本检出'}
           </Button>
-          <Button key="pull-all" plain onPress={() => pullAll($)}>
+          <Button key="pull-all" plain dimColor onPress={() => pullAll($)}>
             {pullingNow ? '拉取中…' : '全部拉取'}
           </Button>
         </Box>
 
         <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
-          <Text weight="semibold">{head || '未知分支'}</Text>
-          <Text dimColor>{list.length} 个提交</Text>
-          <Button key="view" plain onPress={() => update($, isTree, value => !value)}>
-            {tree ? '列表' : '树状'}
-          </Button>
-          <Button
-            key="open-mode"
-            plain
-            onPress={() =>
-              update($, openMode, mode => (mode === 'diff' ? 'content' : 'diff'))
-            }
-          >
-            {openModeNow === 'diff' ? '提交文件：diff' : '提交文件：内容'}
-          </Button>
-          <Button key="refresh" plain onPress={() => refresh($)}>
-            {loading ? '刷新中…' : '刷新'}
-          </Button>
-          <Button key="close" plain onPress={() => $.ui.close({ id: PANE })}>
-            关闭
-          </Button>
+          <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+            <Text color={head ? 'success' : 'subtle'} weight="semibold">
+              {head || '未知分支'}
+            </Text>
+            <Text dimColor>·</Text>
+            <Text dimColor>{list.length} 个提交</Text>
+          </Box>
+          <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+            <Button
+              key="view"
+              plain
+              dimColor
+              onPress={() => update($, isTree, value => !value)}
+            >
+              {tree ? '列表' : '树状'}
+            </Button>
+            <Button
+              key="open-mode"
+              plain
+              dimColor
+              onPress={() =>
+                update($, openMode, mode => (mode === 'diff' ? 'content' : 'diff'))
+              }
+            >
+              {openModeNow === 'diff' ? '提交文件：diff' : '提交文件：内容'}
+            </Button>
+            <Button key="refresh" plain dimColor onPress={() => refresh($)}>
+              {loading ? '刷新中…' : '刷新'}
+            </Button>
+            <Button
+              key="close"
+              plain
+              dimColor
+              onPress={() => $.ui.close({ id: PANE })}
+            >
+              关闭
+            </Button>
+          </Box>
         </Box>
 
         {note && <Text dimColor>{note}</Text>}
         {errorText && <Text color="warning">{errorText}</Text>}
 
         <Box flexDirection="column" gap={1}>
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Text color="subtle">▍</Text>
+            <Text weight="semibold">工作区</Text>
+          </Box>
+
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
             <Box flexGrow={1} minWidth={12}>
               <Input
@@ -1004,124 +1029,193 @@ export const register: Register = on => {
             <Button key="commit" plain onPress={() => commitChanges($)}>
               {busyNow ? '处理中…' : '提交'}
             </Button>
-            <Button key="ai-commit" plain onPress={() => aiCommit($)}>
+            <Button key="ai-commit" plain dimColor onPress={() => aiCommit($)}>
               {aiSubmitNow ? 'AI 提交中…' : 'AI 提交'}
             </Button>
           </Box>
 
           {stagedFiles.length > 0 && (
-            <Box flexDirection="column">
-              <Text dimColor>暂存的更改（{stagedFiles.length}）</Text>
-              {stagedRows.map(row => changeRow(row, true))}
+            <Box flexDirection="column" gap={1}>
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                <Text color="success">▍</Text>
+                <Text dimColor>暂存的更改（{stagedFiles.length}）</Text>
+              </Box>
+              <Box flexDirection="column">
+                {stagedRows.map(row => changeRow(row, true))}
+              </Box>
             </Box>
           )}
 
           {unstagedFiles.length > 0 && (
-            <Box flexDirection="column">
-              <Text dimColor>更改（{unstagedFiles.length}）</Text>
-              {unstagedRows.map(row => changeRow(row, false))}
+            <Box flexDirection="column" gap={1}>
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                <Text color="warning">▍</Text>
+                <Text dimColor>更改（{unstagedFiles.length}）</Text>
+              </Box>
+              <Box flexDirection="column">
+                {unstagedRows.map(row => changeRow(row, false))}
+              </Box>
             </Box>
           )}
         </Box>
 
-        <Box flexDirection="column">
-          {list.map(commit => (
-            <Box key={commit.hash} flexDirection="column">
-              <Box
-                flexDirection="row"
-                justifyContent="space-between"
-                alignItems="center"
-                gap={2}
-                flexWrap="nowrap"
-              >
-                <Box flexShrink={1} minWidth={0} overflow="hidden">
-                  <Button
-                    key={`commit:${commit.hash}`}
-                    plain
-                    onPress={() => toggle($, commit.hash)}
+        <Box flexDirection="column" gap={1}>
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Text color="subtle">▍</Text>
+            <Text weight="semibold">提交历史</Text>
+          </Box>
+          <Box flexDirection="column">
+            {list.map((commit, index) => {
+              const isOpen = openHash === commit.hash
+              return (
+                <Box key={commit.hash} flexDirection="column">
+                  <Box
+                    flexDirection="row"
+                    alignItems="center"
+                    gap={2}
+                    flexWrap="nowrap"
                   >
-                    <Text dimColor mono>
-                      {commit.short}
-                    </Text>
-                    <Text>  </Text>
-                    <Text wrap="truncate-end">{commit.subject}</Text>
-                  </Button>
-                </Box>
-                <Box flexDirection="row" gap={2} flexShrink={0}>
-                  <Text dimColor>{commit.author}</Text>
-                  <Text dimColor>{commit.date}</Text>
-                </Box>
-              </Box>
-              {openHash === commit.hash && (
-                <Box flexDirection="column" marginLeft={2}>
-                  {/* 点击展开后显示完整提交信息（含正文）。 */}
-                  <Box flexDirection="column" marginBottom={1}>
-                    <Text weight="semibold">{commit.subject}</Text>
-                    {commit.body.length > 0 && <Text>{commit.body}</Text>}
-                    <Text dimColor>
-                      {`${commit.hash}  ${commit.author}  ${commit.date}`}
-                    </Text>
-                  </Box>
-                  {loadingFiles && <Text dimColor>读取中…</Text>}
-                  {!loadingFiles && changed.length === 0 && <Text dimColor>无文件变更</Text>}
-                  {!loadingFiles &&
-                    changed.length > 0 &&
-                    (tree
-                      ? buildRows(changed).map(row =>
-                          row.kind === 'dir' ? (
-                            <Box
-                              key={`dir:${row.depth}:${row.name}`}
-                              marginLeft={row.depth * 2}
-                            >
-                              <Text dimColor>{row.name}/</Text>
-                            </Box>
-                          ) : (
-                            fileRow(row, commit)
-                          ),
-                        )
-                      : changed.map(file =>
-                          fileRow(
-                            { status: file.status, name: file.path, path: file.path },
-                            commit,
-                          ),
-                        ))}
-                  {openDiff?.hash === commit.hash && (
-                    <Box flexDirection="column" marginTop={1}>
-                      <Box
-                        flexDirection="row"
-                        alignItems="center"
-                        gap={2}
-                        flexWrap="wrap"
-                      >
-                        <Text weight="semibold">提交 diff</Text>
-                        <Text mono>{openDiff.path}</Text>
-                        <Text dimColor>{openDiff.short}</Text>
+                    <Box
+                      flexDirection="row"
+                      alignItems="center"
+                      gap={1}
+                      flexGrow={1}
+                      flexShrink={1}
+                      minWidth={0}
+                      overflow="hidden"
+                    >
+                      <Box flexShrink={0}>
+                        {/* 第一个提交即当前检出的 HEAD。 */}
+                        <Text color={index === 0 ? 'success' : 'subtle'}>
+                          {index === 0 ? '●' : '○'}
+                        </Text>
+                      </Box>
+                      <Box flexShrink={1} minWidth={0} overflow="hidden">
                         <Button
-                          key="diff-close"
+                          key={`commit:${commit.hash}`}
                           plain
-                          onPress={() => closeCommitDiff($)}
+                          onPress={() => toggle($, commit.hash)}
                         >
-                          关闭
+                          <Text dimColor mono>
+                            {commit.short}
+                          </Text>
+                          <Text>  </Text>
+                          <Text
+                            wrap="truncate-end"
+                            weight={isOpen ? 'semibold' : undefined}
+                          >
+                            {commit.subject}
+                          </Text>
                         </Button>
                       </Box>
-                      {diffBusyNow && <Text dimColor>读取中…</Text>}
-                      {!diffBusyNow && diffNoteNow && (
-                        <Text color="warning">{diffNoteNow}</Text>
-                      )}
-                      {!diffBusyNow && diffLines.length === 0 && !diffNoteNow && (
-                        <Text dimColor>该提交没有此文件的改动</Text>
-                      )}
-                      {!diffBusyNow &&
-                        diffRows.map((line, index) => diffRow(line, index))}
-                      {!diffBusyNow && diffTruncated && (
-                        <Text dimColor>仅显示前 {MAX_DIFF_LINES} 行</Text>
+                    </Box>
+                    <Box
+                      flexDirection="row"
+                      alignItems="center"
+                      gap={1}
+                      flexShrink={0}
+                    >
+                      <Text dimColor>{commit.author}</Text>
+                      <Text dimColor>·</Text>
+                      <Text dimColor>{commit.date}</Text>
+                    </Box>
+                  </Box>
+                  {isOpen && (
+                    <Box
+                      key={`expanded:${commit.hash}`}
+                      flexDirection="column"
+                      marginLeft={2}
+                      marginTop={1}
+                      marginBottom={1}
+                      borderStyle="round"
+                      borderColor="subtle"
+                      paddingX={1}
+                      gap={1}
+                    >
+                      {/* 点击展开后显示完整提交信息（含正文）。 */}
+                      <Box flexDirection="column">
+                        <Text weight="semibold">{commit.subject}</Text>
+                        {commit.body.length > 0 && <Text>{commit.body}</Text>}
+                        <Text dimColor>
+                          {`${commit.hash}  ${commit.author}  ${commit.date}`}
+                        </Text>
+                      </Box>
+
+                      <Box flexDirection="column">
+                        {loadingFiles && <Text dimColor>读取中…</Text>}
+                        {!loadingFiles && changed.length === 0 && (
+                          <Text dimColor>无文件变更</Text>
+                        )}
+                        {!loadingFiles &&
+                          changed.length > 0 &&
+                          (tree
+                            ? buildRows(changed).map(row =>
+                                row.kind === 'dir' ? (
+                                  <Box
+                                    key={`dir:${row.depth}:${row.name}`}
+                                    marginLeft={row.depth * 2}
+                                  >
+                                    <Text dimColor>{row.name}/</Text>
+                                  </Box>
+                                ) : (
+                                  fileRow(row, commit)
+                                ),
+                              )
+                            : changed.map(file =>
+                                fileRow(
+                                  {
+                                    status: file.status,
+                                    name: file.path,
+                                    path: file.path,
+                                  },
+                                  commit,
+                                ),
+                              ))}
+                      </Box>
+
+                      {openDiff?.hash === commit.hash && (
+                        <Box flexDirection="column">
+                          <Box
+                            flexDirection="row"
+                            alignItems="center"
+                            gap={1}
+                            flexWrap="wrap"
+                          >
+                            <Text color="subtle">▍</Text>
+                            <Text weight="semibold">提交 diff</Text>
+                            <Text dimColor mono>
+                              {openDiff.path}
+                            </Text>
+                            <Text dimColor>{openDiff.short}</Text>
+                            <Button
+                              key="diff-close"
+                              plain
+                              dimColor
+                              onPress={() => closeCommitDiff($)}
+                            >
+                              关闭
+                            </Button>
+                          </Box>
+                          {diffBusyNow && <Text dimColor>读取中…</Text>}
+                          {!diffBusyNow && diffNoteNow && (
+                            <Text color="warning">{diffNoteNow}</Text>
+                          )}
+                          {!diffBusyNow && diffLines.length === 0 && !diffNoteNow && (
+                            <Text dimColor>该提交没有此文件的改动</Text>
+                          )}
+                          {!diffBusyNow &&
+                            diffRows.map((line, index) => diffRow(line, index))}
+                          {!diffBusyNow && diffTruncated && (
+                            <Text dimColor>仅显示前 {MAX_DIFF_LINES} 行</Text>
+                          )}
+                        </Box>
                       )}
                     </Box>
                   )}
                 </Box>
-              )}
-            </Box>
-          ))}
+              )
+            })}
+          </Box>
         </Box>
       </Box>
     )
