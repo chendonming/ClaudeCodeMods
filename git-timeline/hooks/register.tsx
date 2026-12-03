@@ -1027,53 +1027,41 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {list.map(commit => (
             <Box key={commit.hash} flexDirection="column">
-              <Box key={`row:${commit.hash}`} flexDirection="column">
-                <Box
-                  flexDirection="row"
-                  justifyContent="space-between"
-                  alignItems="center"
-                  gap={2}
-                  flexWrap="nowrap"
-                >
-                  <Box flexShrink={1} minWidth={0} overflow="hidden">
-                    <Button
-                      key={`commit:${commit.hash}`}
-                      plain
-                      onPress={() => toggle($, commit.hash)}
-                    >
-                      <Text dimColor mono>
-                        {commit.short}
-                      </Text>
-                      <Text>  </Text>
-                      <Text wrap="truncate-end" hover={{ underline: true }}>
-                        {commit.subject}
-                      </Text>
-                    </Button>
-                  </Box>
-                  <Box flexDirection="row" gap={2} flexShrink={0}>
-                    <Text dimColor>{commit.author}</Text>
-                    <Text dimColor>{commit.date}</Text>
-                  </Box>
+              <Box
+                flexDirection="row"
+                justifyContent="space-between"
+                alignItems="center"
+                gap={2}
+                flexWrap="nowrap"
+              >
+                <Box flexShrink={1} minWidth={0} overflow="hidden">
+                  <Button
+                    key={`commit:${commit.hash}`}
+                    plain
+                    onPress={() => toggle($, commit.hash)}
+                  >
+                    <Text dimColor mono>
+                      {commit.short}
+                    </Text>
+                    <Text>  </Text>
+                    <Text wrap="truncate-end">{commit.subject}</Text>
+                  </Button>
                 </Box>
-                {/* 悬停在提交行上时，在行下方展开完整提交信息（含正文）。 */}
-                <Box
-                  display="none"
-                  hover={{ display: 'flex' }}
-                  flexDirection="column"
-                  marginLeft={2}
-                  paddingX={1}
-                  borderStyle="round"
-                  borderDimColor
-                >
-                  <Text weight="semibold">{commit.subject}</Text>
-                  {commit.body.length > 0 && <Text>{commit.body}</Text>}
-                  <Text dimColor>
-                    {`${commit.hash}  ${commit.author}  ${commit.date}`}
-                  </Text>
+                <Box flexDirection="row" gap={2} flexShrink={0}>
+                  <Text dimColor>{commit.author}</Text>
+                  <Text dimColor>{commit.date}</Text>
                 </Box>
               </Box>
               {openHash === commit.hash && (
                 <Box flexDirection="column" marginLeft={2}>
+                  {/* 点击展开后显示完整提交信息（含正文）。 */}
+                  <Box flexDirection="column" marginBottom={1}>
+                    <Text weight="semibold">{commit.subject}</Text>
+                    {commit.body.length > 0 && <Text>{commit.body}</Text>}
+                    <Text dimColor>
+                      {`${commit.hash}  ${commit.author}  ${commit.date}`}
+                    </Text>
+                  </Box>
                   {loadingFiles && <Text dimColor>读取中…</Text>}
                   {!loadingFiles && changed.length === 0 && <Text dimColor>无文件变更</Text>}
                   {!loadingFiles &&

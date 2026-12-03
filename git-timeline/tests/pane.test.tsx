@@ -78,8 +78,8 @@ test('提交行在右侧显示作者与日期列', async ($, on) => {
   }
 })
 
-test('悬停卡片包含完整标题、正文与提交信息', async ($, on) => {
-  const hovered = {
+test('点击提交展开完整标题、正文与提交信息', async ($, on) => {
+  const clicked = {
     hash: 'abc123def4567890abcdef',
     short: 'abc123d',
     date: '12-03 14:30',
@@ -87,20 +87,38 @@ test('悬停卡片包含完整标题、正文与提交信息', async ($, on) => 
     subject: '一个很长很长、长到需要在行内用省略号截断的提交标题',
     body: '第一段正文\n第二段正文',
   }
+  // 只给尚未写入的值播种；写入交给引擎底层的 state，页面才会重绘。
+  const seeds = new Map<string, { value: unknown; version: number }>([
+    ['commits', { value: { shape: 'commits-2', value: [clicked] }, version: 1 }],
+  ])
 
-  on('state.get', (_, e) => {
-    if (e.key === 'commits') {
-      return {
-        value: {
-          value: { shape: 'commits-2', value: [hovered] },
-          version: 1,
-        },
-      }
+  on('state.get', async ($, e, next) => {
+    const result = (await next(e)) as {
+      value: { value: unknown; version: number }
     }
-    return { value: { value: undefined, version: 0 } }
+    if (result.value.value !== undefined) return result
+    const seed = seeds.get(e.key)
+    return seed ? { value: seed } : result
   })
+  on('session.cwd', () => ({ value: '/repo' }))
+  on('process.run', () => ({
+    value: {
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  }))
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  // 未点击时只显示单行标题，完整信息不可见。
+  expect(
+    await ui.find({ type: 'Text', text: '第一段正文\n第二段正文' }),
+  ).toBeUndefined()
+
+  await ui.press({ key: `commit:${clicked.hash}` })
 
   expect(
     (await ui.find({ type: 'Text', text: '第一段正文\n第二段正文' }))?.text,
@@ -113,10 +131,16 @@ test('悬停卡片包含完整标题、正文与提交信息', async ($, on) => 
       })
     )?.text,
   ).toBe('abc123def4567890abcdef  阿明  12-03 14:30')
-  // 标题在行内与悬停卡片中各出现一次。
+  // 标题在行内与展开区各出现一次。
   expect(
-    (await ui.findAll({ type: 'Text', text: hovered.subject })).length,
+    (await ui.findAll({ type: 'Text', text: clicked.subject })).length,
   ).toBe(2)
+
+  // 再次点击收起。
+  await ui.press({ key: `commit:${clicked.hash}` })
+  expect(
+    await ui.find({ type: 'Text', text: '第一段正文\n第二段正文' }),
+  ).toBeUndefined()
   await ui.unmount()
 })
 
