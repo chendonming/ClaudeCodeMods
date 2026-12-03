@@ -1,7 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { GitCommit, GitFileChange, WorktreeInfo } from '../types'
+import type {
+  GitCommit,
+  GitFileChange,
+  OpenMode,
+  WorkingFile,
+  WorktreeInfo,
+} from '../types'
 
 const PANE = 'git-timeline'
 const FIELD = '\u001f'
@@ -82,6 +88,36 @@ const isTree = atom(
   { shape: 'isTree-1' },
 )
 
+const openMode = atom(
+  { plugin: 'git-timeline', key: 'openMode' } as const,
+  'content' as OpenMode,
+  { shape: 'openMode-1' },
+)
+
+const working = atom(
+  { plugin: 'git-timeline', key: 'working' } as const,
+  [] as WorkingFile[],
+  { shape: 'working-1' },
+)
+
+const commitMessage = atom(
+  { plugin: 'git-timeline', key: 'commitMessage' } as const,
+  '',
+  { shape: 'commitMessage-1' },
+)
+
+const changeBusy = atom(
+  { plugin: 'git-timeline', key: 'changeBusy' } as const,
+  false,
+  { shape: 'changeBusy-1' },
+)
+
+const aiSubmit = atom(
+  { plugin: 'git-timeline', key: 'aiSubmit' } as const,
+  false,
+  { shape: 'aiSubmit-1' },
+)
+
 const failure = atom(
   { plugin: 'git-timeline', key: 'failure' } as const,
   null as string | null,
@@ -120,8 +156,36 @@ function parseFiles(stdout: string): GitFileChange[] {
     })
 }
 
+export function parseStatus(stdout: string): WorkingFile[] {
+  const tokens = stdout.split('\0')
+  const list: WorkingFile[] = []
+  for (let index = 0; index < tokens.length; index += 1) {
+    const entry = tokens[index] ?? ''
+    if (entry.length < 4) continue
+    const x = entry.charAt(0)
+    const y = entry.charAt(1)
+    const path = entry.slice(3)
+    let oldPath = ''
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+      oldPath = tokens[index + 1] ?? ''
+      index += 1
+    }
+    if (x === '?' && y === '?') {
+      list.push({ path, oldPath: '', status: 'U', isStaged: false })
+      continue
+    }
+    if (x !== ' ' && x !== '!' && x !== '?') {
+      list.push({ path, oldPath, status: x, isStaged: true })
+    }
+    if (y !== ' ' && y !== '!') {
+      list.push({ path, oldPath, status: y, isStaged: false })
+    }
+  }
+  return list
+}
+
 function statusColor(status: string): string {
-  if (status === 'A') return 'diffAdded'
+  if (status === 'A' || status === 'U' || status === '?') return 'diffAdded'
   if (status === 'D') return 'diffRemoved'
   if (status === 'M') return 'warning'
   return 'subtle'
@@ -167,11 +231,16 @@ export function parseWorktrees(porcelain: string): WorktreeInfo[] {
   return found
 }
 
-type TreeDir = { name: string; dirs: TreeDir[]; files: TreeLeaf[] }
+type TreeDir = {
+  name: string
+  full: string
+  dirs: TreeDir[]
+  files: TreeLeaf[]
+}
 type TreeLeaf = { name: string; status: string; path: string }
 
 type TreeRow =
-  | { kind: 'dir'; name: string; depth: number }
+  | { kind: 'dir'; name: string; depth: number; path: string }
   | { kind: 'file'; name: string; depth: number; status: string; path: string }
 
 function treePath(path: string): string {
@@ -180,7 +249,7 @@ function treePath(path: string): string {
 }
 
 export function buildRows(changes: GitFileChange[]): TreeRow[] {
-  const root: TreeDir = { name: '', dirs: [], files: [] }
+  const root: TreeDir = { name: '', full: '', dirs: [], files: [] }
 
   for (const change of changes) {
     const parts = treePath(change.path)
@@ -191,7 +260,12 @@ export function buildRows(changes: GitFileChange[]): TreeRow[] {
     for (const part of parts) {
       let next = dir.dirs.find(child => child.name === part)
       if (!next) {
-        next = { name: part, dirs: [], files: [] }
+        next = {
+          name: part,
+          full: dir.full ? `${dir.full}/${part}` : part,
+          dirs: [],
+          files: [],
+        }
         dir.dirs.push(next)
       }
       dir = next
@@ -217,7 +291,7 @@ export function buildRows(changes: GitFileChange[]): TreeRow[] {
         node = next
         label = `${label}/${node.name}`
       }
-      rows.push({ kind: 'dir', name: label, depth })
+      rows.push({ kind: 'dir', name: label, depth, path: node.full })
       walk(node, depth + 1)
     }
     for (const file of dir.files) {
@@ -248,15 +322,35 @@ export function absolutePath(root: string, path: string): string {
   return root ? `${root}/${target}` : target
 }
 
-async function openInClient($: EngineInterface, path: string) {
+async function openInClient(
+  $: EngineInterface,
+  path: string,
+  commit?: string,
+) {
   const root = await read($, rootDir)
   const full = absolutePath(root, path)
+  const mode = await read($, openMode)
   try {
-    await $.tool.call({
-      tool: 'mcp__ccd_view__show_pane',
-      pane: 'file',
-      path: full,
-    })
+    if (mode === 'diff' && commit) {
+      // Changes 面板已打开时，show_pane 不会改变 diff 范围；
+      // 先关闭再打开，才能切到该提交。
+      await $.tool.call({
+        tool: 'mcp__ccd_view__close_pane',
+        pane: 'diff',
+      })
+      await $.tool.call({
+        tool: 'mcp__ccd_view__show_pane',
+        pane: 'diff',
+        path: full,
+        diff_scope: commit,
+      })
+    } else {
+      await $.tool.call({
+        tool: 'mcp__ccd_view__show_pane',
+        pane: 'file',
+        path: full,
+      })
+    }
   } catch (error) {
     $.ui.toast(`无法在客户端打开文件：${String(error)}`)
   }
@@ -293,6 +387,15 @@ async function refresh($: EngineInterface, fallbackCwd?: string) {
 
     const head = await git($, dir, ['branch', '--show-current'])
     const top = await git($, dir, ['rev-parse', '--show-toplevel'])
+    const status = await git($, dir, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+    ])
+    await update($, working, () =>
+      status.exitCode === 0 ? parseStatus(status.stdout) : [],
+    )
     const log = await git($, dir, [
       'log',
       '-n',
@@ -390,6 +493,99 @@ async function pullAll($: EngineInterface) {
   }
 }
 
+async function unstagePath(
+  $: EngineInterface,
+  cwd: string,
+  paths: string[],
+) {
+  const restored = await git($, cwd, ['restore', '--staged', '--', ...paths])
+  if (restored.exitCode === 0) return restored
+  // 还没有任何提交时 restore 没有 HEAD，退回到从索引移除。
+  return git($, cwd, ['rm', '--cached', '-r', '--', ...paths])
+}
+
+async function applyChange(
+  $: EngineInterface,
+  path: string,
+  isStaged: boolean,
+  oldPath = '',
+) {
+  if (await read($, changeBusy)) return
+  const cwd = (await read($, selected)) || (await $.session.cwd())
+  await update($, changeBusy, () => true)
+  try {
+    const result = isStaged
+      ? await unstagePath(
+          $,
+          cwd,
+          oldPath && oldPath !== path ? [oldPath, path] : [path],
+        )
+      : await git($, cwd, ['add', '-A', '--', path])
+    if (result.exitCode !== 0) {
+      $.ui.toast(`操作失败：${firstLine(result.stderr || result.stdout)}`)
+    }
+  } catch (error) {
+    $.ui.toast(`操作失败：${String(error)}`)
+  } finally {
+    await update($, changeBusy, () => false)
+    await refresh($)
+  }
+}
+
+async function commitChanges($: EngineInterface, text?: string) {
+  if (await read($, changeBusy)) return
+  const message = (text ?? (await read($, commitMessage))).trim()
+  if (!message) {
+    $.ui.toast('请先填写提交信息')
+    return
+  }
+  const cwd = (await read($, selected)) || (await $.session.cwd())
+  await update($, changeBusy, () => true)
+  try {
+    const result = await git($, cwd, ['commit', '-m', message])
+    if (result.exitCode === 0) {
+      await update($, commitMessage, () => '')
+      $.ui.toast('已提交')
+    } else {
+      $.ui.toast(`提交失败：${firstLine(result.stderr || result.stdout)}`)
+    }
+  } catch (error) {
+    $.ui.toast(`提交失败：${String(error)}`)
+  } finally {
+    await update($, changeBusy, () => false)
+    await refresh($)
+  }
+}
+
+async function aiCommit($: EngineInterface) {
+  if (await read($, changeBusy)) return
+  if (await read($, aiSubmit)) return
+  const cwd = (await read($, selected)) || (await $.session.cwd())
+  await update($, aiSubmit, () => true)
+  try {
+    const result = await $.prompt.submit({
+      text: [
+        `请为 ${cwd} 的改动生成提交信息并提交：`,
+        '1. 运行 git status --short 和 git diff --cached，查看当前暂存内容；',
+        '2. 如果暂存区为空，先运行 git add -A 暂存全部改动；如果没有任何改动，说明没有可提交内容并结束；',
+        '3. 写一条简洁的中文提交信息（第一行不超过 72 个字符，必要时补充正文）；',
+        '4. 运行 git commit -m <提交信息> 完成提交。',
+        '不要修改任何文件。',
+      ].join('\n'),
+      asUser: true,
+    })
+    if ('drop' in result) {
+      await update($, aiSubmit, () => false)
+      $.ui.toast('AI 提交请求未发出')
+    } else {
+      $.ui.toast('已发送到对话，等待 AI 提交')
+    }
+  } catch (error) {
+    await update($, aiSubmit, () => false)
+    $.ui.toast(`AI 提交失败：${String(error)}`)
+  }
+}
+
 async function toggle($: EngineInterface, hash: string) {
   const current = await read($, expanded)
   toggleToken += 1
@@ -452,12 +648,13 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    if (await read($, aiSubmit)) await update($, aiSubmit, () => false)
     void refreshIfShown($)
     return result
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Select } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
     const [
       list,
       head,
@@ -471,6 +668,11 @@ export const register: Register = on => {
       current,
       pullingNow,
       note,
+      openModeNow,
+      workingNow,
+      message,
+      busyNow,
+      aiSubmitNow,
     ] = await Promise.all([
       read($, commits),
       read($, branch),
@@ -484,7 +686,25 @@ export const register: Register = on => {
       read($, selected),
       read($, pulling),
       read($, pullNote),
+      read($, openMode),
+      read($, working),
+      read($, commitMessage),
+      read($, changeBusy),
+      read($, aiSubmit),
     ])
+
+    const stagedFiles = workingNow.filter(one => one.isStaged)
+    const unstagedFiles = workingNow.filter(one => !one.isStaged)
+    const stagedRows = buildRows(
+      stagedFiles.map(one => ({ status: one.status, path: one.path })),
+    )
+    const unstagedRows = buildRows(
+      unstagedFiles.map(one => ({ status: one.status, path: one.path })),
+    )
+    const oldPathByPath = new Map<string, string>()
+    for (const file of workingNow) {
+      if (file.oldPath) oldPathByPath.set(file.path, file.oldPath)
+    }
 
     const options =
       trees.length > 0
@@ -515,13 +735,71 @@ export const register: Register = on => {
       }
       return (
         <Box key={`file:${file.path}`} marginLeft={indent}>
-          <Button key={`open:${file.path}`} plain onPress={() => openInClient($, file.path)}>
+          <Button
+            key={`open:${file.path}`}
+            plain
+            onPress={() => openInClient($, file.path, openHash ?? undefined)}
+          >
             <Text color={statusColor(file.status)} weight="semibold">
               {file.status}
             </Text>
             <Text> </Text>
             <Text mono>{file.name}</Text>
           </Button>
+        </Box>
+      )
+    }
+
+    const changeRow = (row: TreeRow, isStaged: boolean) => {
+      const action = isStaged ? '-' : '+'
+      const key = `${isStaged ? 'unstage' : 'stage'}:${row.path}`
+      const indent = row.depth * 2
+      if (row.kind === 'dir') {
+        return (
+          <Box
+            key={`${key}:dir`}
+            flexDirection="row"
+            gap={1}
+            marginLeft={indent}
+            alignItems="center"
+          >
+            <Button
+              key={key}
+              plain
+              onPress={() => applyChange($, row.path, isStaged)}
+            >
+              {action}
+            </Button>
+            <Text dimColor>{row.name}/</Text>
+          </Box>
+        )
+      }
+      return (
+        <Box
+          key={`${key}:file`}
+          flexDirection="row"
+          gap={1}
+          marginLeft={indent}
+          alignItems="center"
+        >
+          <Button
+            key={key}
+            plain
+            onPress={() =>
+              applyChange(
+                $,
+                row.path,
+                isStaged,
+                oldPathByPath.get(row.path) ?? '',
+              )
+            }
+          >
+            {action}
+          </Button>
+          <Text color={statusColor(row.status)} weight="semibold">
+            {row.status}
+          </Text>
+          <Text mono>{row.name}</Text>
         </Box>
       )
     }
@@ -552,6 +830,15 @@ export const register: Register = on => {
           <Button key="view" plain onPress={() => update($, isTree, value => !value)}>
             {tree ? '列表' : '树状'}
           </Button>
+          <Button
+            key="open-mode"
+            plain
+            onPress={() =>
+              update($, openMode, mode => (mode === 'diff' ? 'content' : 'diff'))
+            }
+          >
+            {openModeNow === 'diff' ? '文件打开：diff' : '文件打开：内容'}
+          </Button>
           <Button key="refresh" plain onPress={() => refresh($)}>
             {loading ? '刷新中…' : '刷新'}
           </Button>
@@ -562,6 +849,42 @@ export const register: Register = on => {
 
         {note && <Text dimColor>{note}</Text>}
         {errorText && <Text color="warning">{errorText}</Text>}
+
+        <Box flexDirection="column" gap={1}>
+          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+            <Text weight="semibold">提交</Text>
+            <Box flexGrow={1} minWidth={12}>
+              <Input
+                key="commit-message"
+                placeholder="提交信息"
+                value={message}
+                submitLabel="回车"
+                onInput={value => update($, commitMessage, () => value)}
+                onSubmit={value => commitChanges($, value)}
+              />
+            </Box>
+            <Button key="commit" plain onPress={() => commitChanges($)}>
+              {busyNow ? '处理中…' : '提交'}
+            </Button>
+            <Button key="ai-commit" plain onPress={() => aiCommit($)}>
+              {aiSubmitNow ? 'AI 提交中…' : 'AI 提交'}
+            </Button>
+          </Box>
+
+          {stagedFiles.length > 0 && (
+            <Box flexDirection="column">
+              <Text dimColor>暂存的更改（{stagedFiles.length}）</Text>
+              {stagedRows.map(row => changeRow(row, true))}
+            </Box>
+          )}
+
+          {unstagedFiles.length > 0 && (
+            <Box flexDirection="column">
+              <Text dimColor>更改（{unstagedFiles.length}）</Text>
+              {unstagedRows.map(row => changeRow(row, false))}
+            </Box>
+          )}
+        </Box>
 
         <Box flexDirection="column">
           {list.map(commit => (
