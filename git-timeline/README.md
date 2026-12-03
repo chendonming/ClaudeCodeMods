@@ -30,10 +30,26 @@ claude plugin validate .
 claude plugin test .
 ```
 
-## 加载
+## 安装
 
-```bash
-claude --plugin-dir /Users/chendongmin/Documents/workplace/claude-mods/git-timeline
+在终端会话的提示符输入：
+
+```
+/plugin install git-timeline --marketplace chendonming/ClaudeCodeMods
 ```
 
-或在 `~/.claude/settings.json` 的 `env.CLAUDE_CODE_PLUGIN_DIRS` 里配置（见仓库根 README）。
+按提示确认添加 marketplace（`y`），再选择安装作用域（通常为 user）。也可以在 shell 中直接执行：
+
+```bash
+claude plugin install git-timeline --marketplace chendonming/ClaudeCodeMods
+```
+
+## 本地开发
+
+修改本仓库代码时，用 `--plugin-dir` 从本地目录加载，保存文件后在回合结束时热重载：
+
+```bash
+claude --plugin-dir /path/to/claude-mods/git-timeline
+```
+
+桌面应用没有命令行参数，在 `~/.claude/settings.json` 的 `env.CLAUDE_CODE_PLUGIN_DIRS` 里配置路径（见仓库根 README）。

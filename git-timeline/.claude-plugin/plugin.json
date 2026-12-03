@@ -2,5 +2,6 @@
   "name": "git-timeline",
   "version": "0.1.0",
   "description": "在对话右侧显示当前仓库的 Git 提交时间线，点击提交展开文件列表",
+  "author": { "name": "chendongmin" },
   "types": "./types/index.d.ts"
 }

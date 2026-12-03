@@ -18,25 +18,19 @@
 
 详见 [`git-timeline/README.md`](git-timeline/README.md)。
 
-## 加载
+## 安装
 
-单次会话：
+在终端会话的提示符输入：
+
+```
+/plugin install git-timeline --marketplace chendonming/ClaudeCodeMods
+```
+
+按提示确认添加 marketplace（`y`），再选择安装作用域（通常为 user）。也可以在 shell 中直接执行：
 
 ```bash
-claude --plugin-dir /Users/chendongmin/Documents/workplace/claude-mods/git-timeline
+claude plugin install git-timeline --marketplace chendonming/ClaudeCodeMods
 ```
-
-所有会话（重启后生效），写入 `~/.claude/settings.json`：
-
-```json
-{
-  "env": {
-    "CLAUDE_CODE_PLUGIN_DIRS": "/Users/chendongmin/Documents/workplace/claude-mods/git-timeline"
-  }
-}
-```
-
-多个插件用路径分隔符连接（macOS 为 `:`）。桌面应用从 settings 的 `env` 读取该变量。
 
 ## 开发
 
@@ -45,4 +39,24 @@ claude plugin validate git-timeline
 claude plugin test git-timeline
 ```
 
-已加载的插件目录在保存文件后于回合结束时热重载。
+### 本地加载
+
+开发时可以直接从本地目录加载，保存文件后在回合结束时热重载。
+
+单次会话：
+
+```bash
+claude --plugin-dir /path/to/claude-mods/git-timeline
+```
+
+桌面应用没有命令行参数，从 `~/.claude/settings.json` 的 `env` 读取该变量：
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_PLUGIN_DIRS": "/path/to/claude-mods/git-timeline"
+  }
+}
+```
+
+多个插件用路径分隔符连接（macOS 为 `:`）。

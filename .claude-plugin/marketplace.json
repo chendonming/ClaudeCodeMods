@@ -1,0 +1,11 @@
+{
+  "name": "claude-mods",
+  "description": "自用的 Claude Code Mod 集合",
+  "owner": { "name": "chendongmin" },
+  "plugins": [
+    {
+      "name": "git-timeline",
+      "source": "./git-timeline"
+    }
+  ]
+}
