@@ -18,8 +18,15 @@ export type WorktreeInfo = {
   isMain: boolean
 }
 
-/** 点击文件时打开内容面板还是 diff 面板。 */
+/** 点击文件时在客户端打开内容，还是在面板内显示该提交的 diff。 */
 export type OpenMode = 'content' | 'diff'
+
+/** diff 模式下点开的“提交 + 文件”。 */
+export type CommitFileTarget = {
+  hash: string
+  short: string
+  path: string
+}
 
 /** 工作区中的一个变更；同一文件可以同时有暂存与未暂存两条。 */
 export type WorkingFile = {
@@ -50,6 +57,10 @@ declare module 'claude-code' {
       changeBusy: Shaped<boolean>
       aiSubmit: Shaped<boolean>
       failure: Shaped<string | null>
+      diffTarget: Shaped<CommitFileTarget | null>
+      diffText: Shaped<string>
+      diffBusy: Shaped<boolean>
+      diffNote: Shaped<string | null>
     }
   }
 }

@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type {
+  CommitFileTarget,
   GitCommit,
   GitFileChange,
   OpenMode,
@@ -15,6 +16,7 @@ const COMMIT_LIMIT = 60
 const REFRESH_MS = 20_000
 const GIT_TIMEOUT_MS = 10_000
 const PULL_TIMEOUT_MS = 120_000
+const MAX_DIFF_LINES = 400
 
 const commits = atom(
   { plugin: 'git-timeline', key: 'commits' } as const,
@@ -124,8 +126,33 @@ const failure = atom(
   { shape: 'failure-1' },
 )
 
+const diffTarget = atom(
+  { plugin: 'git-timeline', key: 'diffTarget' } as const,
+  null as CommitFileTarget | null,
+  { shape: 'diffTarget-1' },
+)
+
+const diffText = atom(
+  { plugin: 'git-timeline', key: 'diffText' } as const,
+  '',
+  { shape: 'diffText-1' },
+)
+
+const diffBusy = atom(
+  { plugin: 'git-timeline', key: 'diffBusy' } as const,
+  false,
+  { shape: 'diffBusy-1' },
+)
+
+const diffNote = atom(
+  { plugin: 'git-timeline', key: 'diffNote' } as const,
+  null as string | null,
+  { shape: 'diffNote-1' },
+)
+
 let refreshing = false
 let toggleToken = 0
+let diffToken = 0
 
 function parseCommits(stdout: string): GitCommit[] {
   return stdout
@@ -189,6 +216,29 @@ function statusColor(status: string): string {
   if (status === 'D') return 'diffRemoved'
   if (status === 'M') return 'warning'
   return 'subtle'
+}
+
+const DIFF_HEADER_PREFIXES = [
+  'diff --git ',
+  'index ',
+  '--- ',
+  '+++ ',
+  'new file mode ',
+  'deleted file mode ',
+  'old mode ',
+  'new mode ',
+  'similarity index ',
+  'dissimilarity index ',
+  'rename from ',
+  'rename to ',
+  'copy from ',
+  'copy to ',
+  'Binary files ',
+  '\\ No newline',
+]
+
+function isDiffHeader(line: string): boolean {
+  return DIFF_HEADER_PREFIXES.some(prefix => line.startsWith(prefix))
 }
 
 function firstLine(text: string): string {
@@ -322,37 +372,90 @@ export function absolutePath(root: string, path: string): string {
   return root ? `${root}/${target}` : target
 }
 
-async function openInClient(
-  $: EngineInterface,
-  path: string,
-  commit?: string,
-) {
+async function openInClient($: EngineInterface, path: string) {
   const root = await read($, rootDir)
   const full = absolutePath(root, path)
-  const mode = await read($, openMode)
   try {
-    if (mode === 'diff' && commit) {
-      // Changes 面板已打开时，show_pane 不会改变 diff 范围；
-      // 先关闭再打开，才能切到该提交。
-      await $.tool.call({
-        tool: 'mcp__ccd_view__close_pane',
-        pane: 'diff',
-      })
-      await $.tool.call({
-        tool: 'mcp__ccd_view__show_pane',
-        pane: 'diff',
-        path: full,
-        diff_scope: commit,
-      })
-    } else {
-      await $.tool.call({
-        tool: 'mcp__ccd_view__show_pane',
-        pane: 'file',
-        path: full,
-      })
-    }
+    await $.tool.call({
+      tool: 'mcp__ccd_view__show_pane',
+      pane: 'file',
+      path: full,
+    })
   } catch (error) {
     $.ui.toast(`无法在客户端打开文件：${String(error)}`)
+  }
+}
+
+async function openWorkingDiff($: EngineInterface, path: string) {
+  const root = await read($, rootDir)
+  const full = absolutePath(root, path)
+  try {
+    // Changes 面板默认就是工作区范围，带 path 即可定位到该文件的未提交 diff。
+    await $.tool.call({
+      tool: 'mcp__ccd_view__show_pane',
+      pane: 'diff',
+      path: full,
+    })
+  } catch (error) {
+    $.ui.toast(`无法打开 diff：${String(error)}`)
+  }
+}
+
+async function closeCommitDiff($: EngineInterface) {
+  diffToken += 1
+  await update($, diffTarget, () => null)
+  await update($, diffText, () => '')
+  await update($, diffNote, () => null)
+  await update($, diffBusy, () => false)
+}
+
+async function openCommitDiff(
+  $: EngineInterface,
+  commit: GitCommit,
+  path: string,
+) {
+  const current = await read($, diffTarget)
+  if (current && current.hash === commit.hash && current.path === path) {
+    await closeCommitDiff($)
+    return
+  }
+  diffToken += 1
+  const token = diffToken
+  await update($, diffTarget, () => ({
+    hash: commit.hash,
+    short: commit.short,
+    path,
+  }))
+  await update($, diffText, () => '')
+  await update($, diffNote, () => null)
+  await update($, diffBusy, () => true)
+  try {
+    const cwd = (await read($, selected)) || (await $.session.cwd())
+    const result = await git($, cwd, [
+      'show',
+      '--format=',
+      '--no-color',
+      '--first-parent',
+      '-U3',
+      commit.hash,
+      '--',
+      treePath(path),
+    ])
+    if (token !== diffToken) return
+    if (result.exitCode !== 0) {
+      await update($, diffNote, () =>
+        `读取 diff 失败：${firstLine(result.stderr || result.stdout)}`,
+      )
+      return
+    }
+    await update($, diffText, () => result.stdout)
+    if (result.isStdoutTruncated) {
+      await update($, diffNote, () => 'diff 过长，输出已截断')
+    }
+  } catch (error) {
+    if (token === diffToken) await update($, diffNote, () => String(error))
+  } finally {
+    if (token === diffToken) await update($, diffBusy, () => false)
   }
 }
 
@@ -432,6 +535,7 @@ async function switchWorktree($: EngineInterface, path: string) {
   await update($, expanded, () => null)
   await update($, files, () => [])
   await update($, pullNote, () => null)
+  await closeCommitDiff($)
   await refresh($)
 }
 
@@ -673,6 +777,10 @@ export const register: Register = on => {
       message,
       busyNow,
       aiSubmitNow,
+      openDiff,
+      diffTextNow,
+      diffBusyNow,
+      diffNoteNow,
     ] = await Promise.all([
       read($, commits),
       read($, branch),
@@ -691,6 +799,10 @@ export const register: Register = on => {
       read($, commitMessage),
       read($, changeBusy),
       read($, aiSubmit),
+      read($, diffTarget),
+      read($, diffText),
+      read($, diffBusy),
+      read($, diffNote),
     ])
 
     const stagedFiles = workingNow.filter(one => one.isStaged)
@@ -711,14 +823,40 @@ export const register: Register = on => {
         ? trees.map(one => ({ value: one.path, label: one.label }))
         : [{ value: current, label: current || '当前检出' }]
 
-    const fileRow = (file: {
-      status: string
-      name: string
-      path: string
-      depth?: number
-    }) => {
+    const diffLines =
+      diffTextNow.length > 0
+        ? diffTextNow.replace(/\n$/, '').split('\n')
+        : []
+    const diffRows = diffLines.slice(0, MAX_DIFF_LINES)
+    const diffTruncated = diffLines.length > MAX_DIFF_LINES
+    const diffRow = (line: string, index: number) => {
+      const header = isDiffHeader(line)
+      const added = !header && line.startsWith('+')
+      const removed = !header && line.startsWith('-')
+      return (
+        <Text
+          key={`diff:${index}`}
+          mono
+          dimColor={header || line.startsWith('@@')}
+          color={added ? 'diffAdded' : removed ? 'diffRemoved' : undefined}
+        >
+          {line === '' ? ' ' : line}
+        </Text>
+      )
+    }
+
+    const fileRow = (
+      file: {
+        status: string
+        name: string
+        path: string
+        depth?: number
+      },
+      commit: GitCommit,
+    ) => {
       const indent = (file.depth ?? 0) * 2
-      if (file.status === 'D') {
+      const isDiffMode = openModeNow === 'diff'
+      if (file.status === 'D' && !isDiffMode) {
         return (
           <Box
             key={`file:${file.path}`}
@@ -738,7 +876,11 @@ export const register: Register = on => {
           <Button
             key={`open:${file.path}`}
             plain
-            onPress={() => openInClient($, file.path, openHash ?? undefined)}
+            onPress={() =>
+              isDiffMode
+                ? openCommitDiff($, commit, file.path)
+                : openInClient($, file.path)
+            }
           >
             <Text color={statusColor(file.status)} weight="semibold">
               {file.status}
@@ -796,10 +938,17 @@ export const register: Register = on => {
           >
             {action}
           </Button>
-          <Text color={statusColor(row.status)} weight="semibold">
-            {row.status}
-          </Text>
-          <Text mono>{row.name}</Text>
+          <Button
+            key={`work:${isStaged ? 'staged' : 'unstaged'}:${row.path}`}
+            plain
+            onPress={() => openWorkingDiff($, row.path)}
+          >
+            <Text color={statusColor(row.status)} weight="semibold">
+              {row.status}
+            </Text>
+            <Text> </Text>
+            <Text mono>{row.name}</Text>
+          </Button>
         </Box>
       )
     }
@@ -837,7 +986,7 @@ export const register: Register = on => {
               update($, openMode, mode => (mode === 'diff' ? 'content' : 'diff'))
             }
           >
-            {openModeNow === 'diff' ? '文件打开：diff' : '文件打开：内容'}
+            {openModeNow === 'diff' ? '提交文件：diff' : '提交文件：内容'}
           </Button>
           <Button key="refresh" plain onPress={() => refresh($)}>
             {loading ? '刷新中…' : '刷新'}
@@ -922,12 +1071,48 @@ export const register: Register = on => {
                               <Text dimColor>{row.name}/</Text>
                             </Box>
                           ) : (
-                            fileRow(row)
+                            fileRow(row, commit)
                           ),
                         )
                       : changed.map(file =>
-                          fileRow({ status: file.status, name: file.path, path: file.path }),
+                          fileRow(
+                            { status: file.status, name: file.path, path: file.path },
+                            commit,
+                          ),
                         ))}
+                  {openDiff?.hash === commit.hash && (
+                    <Box flexDirection="column" marginTop={1}>
+                      <Box
+                        flexDirection="row"
+                        alignItems="center"
+                        gap={2}
+                        flexWrap="wrap"
+                      >
+                        <Text weight="semibold">提交 diff</Text>
+                        <Text mono>{openDiff.path}</Text>
+                        <Text dimColor>{openDiff.short}</Text>
+                        <Button
+                          key="diff-close"
+                          plain
+                          onPress={() => closeCommitDiff($)}
+                        >
+                          关闭
+                        </Button>
+                      </Box>
+                      {diffBusyNow && <Text dimColor>读取中…</Text>}
+                      {!diffBusyNow && diffNoteNow && (
+                        <Text color="warning">{diffNoteNow}</Text>
+                      )}
+                      {!diffBusyNow && diffLines.length === 0 && !diffNoteNow && (
+                        <Text dimColor>该提交没有此文件的改动</Text>
+                      )}
+                      {!diffBusyNow &&
+                        diffRows.map((line, index) => diffRow(line, index))}
+                      {!diffBusyNow && diffTruncated && (
+                        <Text dimColor>仅显示前 {MAX_DIFF_LINES} 行</Text>
+                      )}
+                    </Box>
+                  )}
                 </Box>
               )}
             </Box>

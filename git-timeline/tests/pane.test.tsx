@@ -75,34 +75,77 @@ test('提交行在右侧显示作者与日期列', async ($, on) => {
   }
 })
 
-test('文件打开方式按钮在内容与 diff 之间切换', async $ => {
+test('提交文件打开方式在内容与 diff 之间切换', async $ => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
-  expect((await ui.find({ key: 'open-mode' }))?.text).toBe('文件打开：内容')
+  expect((await ui.find({ key: 'open-mode' }))?.text).toBe('提交文件：内容')
   await ui.press({ key: 'open-mode' })
-  expect((await ui.find({ key: 'open-mode' }))?.text).toBe('文件打开：diff')
+  expect((await ui.find({ key: 'open-mode' }))?.text).toBe('提交文件：diff')
   await ui.unmount()
 })
 
-test('diff 模式下点击文件打开 Changes 面板并定位到提交', async ($, on) => {
+test('点击工作区文件在桌面端 Changes 面板定位到该文件', async ($, on) => {
   const calls: Array<Record<string, unknown>> = []
-  const commit = {
-    hash: 'abc123def456',
-    short: 'abc123d',
-    date: '12-03 14:30',
-    author: '阿明',
-    subject: '增加作者列',
-  }
+
+  on('state.get', (_, e) => {
+    switch (e.key) {
+      case 'working':
+        return {
+          value: {
+            value: {
+              shape: 'working-1',
+              value: [
+                { path: 'src/a.ts', oldPath: '', status: 'M', isStaged: false },
+              ],
+            },
+            version: 1,
+          },
+        }
+      case 'root':
+        return { value: { value: { shape: 'root-1', value: '/repo' }, version: 1 } }
+      default:
+        return { value: { value: undefined, version: 0 } }
+    }
+  })
+  on('tool.call', (_, e) => {
+    calls.push(e as unknown as Record<string, unknown>)
+    return { result: {} }
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'work:unstaged:src/a.ts' })
+
+  expect(calls.length).toBe(1)
+  expect(calls[0]?.tool).toBe('mcp__ccd_view__show_pane')
+  expect(calls[0]?.pane).toBe('diff')
+  expect(calls[0]?.path).toBe('/repo/src/a.ts')
+  expect(calls[0]?.diff_scope).toBeUndefined()
+  await ui.unmount()
+})
+
+const COMMIT = {
+  hash: 'abc123def456',
+  short: 'abc123d',
+  date: '12-03 14:30',
+  author: '阿明',
+  subject: '增加作者列',
+}
+
+test('内容模式下点击文件在客户端 Files 面板打开', async ($, on) => {
+  const calls: Array<Record<string, unknown>> = []
 
   on('state.get', (_, e) => {
     switch (e.key) {
       case 'commits':
         return {
-          value: { value: { shape: 'commits-1', value: [commit] }, version: 1 },
+          value: { value: { shape: 'commits-1', value: [COMMIT] }, version: 1 },
         }
       case 'expanded':
         return {
-          value: { value: { shape: 'expanded-1', value: commit.hash }, version: 1 },
+          value: {
+            value: { shape: 'expanded-1', value: COMMIT.hash },
+            version: 1,
+          },
         }
       case 'files':
         return {
@@ -112,7 +155,9 @@ test('diff 模式下点击文件打开 Changes 面板并定位到提交', async 
           },
         }
       case 'openMode':
-        return { value: { value: { shape: 'openMode-1', value: 'diff' }, version: 1 } }
+        return {
+          value: { value: { shape: 'openMode-1', value: 'content' }, version: 1 },
+        }
       case 'root':
         return { value: { value: { shape: 'root-1', value: '/repo' }, version: 1 } }
       default:
@@ -127,13 +172,84 @@ test('diff 模式下点击文件打开 Changes 面板并定位到提交', async 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'open:src/a.ts' })
 
-  expect(calls.length).toBe(2)
-  expect(calls[0]?.tool).toBe('mcp__ccd_view__close_pane')
-  expect(calls[0]?.pane).toBe('diff')
-  expect(calls[1]?.tool).toBe('mcp__ccd_view__show_pane')
-  expect(calls[1]?.pane).toBe('diff')
-  expect(calls[1]?.path).toBe('/repo/src/a.ts')
-  expect(calls[1]?.diff_scope).toBe(commit.hash)
+  expect(calls.length).toBe(1)
+  expect(calls[0]?.tool).toBe('mcp__ccd_view__show_pane')
+  expect(calls[0]?.pane).toBe('file')
+  expect(calls[0]?.path).toBe('/repo/src/a.ts')
+  await ui.unmount()
+})
+
+test('diff 模式下点击文件在面板内显示该提交的 diff', async ($, on) => {
+  const runs: string[][] = []
+  // 只给尚未写入的值播种；写入交给引擎底层的 state，页面才会重绘。
+  const seeds = new Map<string, { value: unknown; version: number }>([
+    ['commits', { value: { shape: 'commits-1', value: [COMMIT] }, version: 1 }],
+    [
+      'expanded',
+      { value: { shape: 'expanded-1', value: COMMIT.hash }, version: 1 },
+    ],
+    [
+      'files',
+      {
+        value: { shape: 'files-1', value: [{ status: 'M', path: 'src/a.ts' }] },
+        version: 1,
+      },
+    ],
+    ['openMode', { value: { shape: 'openMode-1', value: 'diff' }, version: 1 }],
+    ['selected', { value: { shape: 'selected-1', value: '/repo' }, version: 1 }],
+  ])
+
+  on('state.get', async ($, e, next) => {
+    const result = (await next(e)) as {
+      value: { value: unknown; version: number }
+    }
+    if (result.value.value !== undefined) return result
+    const seed = seeds.get(e.key)
+    return seed ? { value: seed } : result
+  })
+  on('session.cwd', () => ({ value: '/repo' }))
+  on('process.run', (_, e) => {
+    runs.push([...e.argv])
+    return {
+      value: {
+        exitCode: 0,
+        stdout: e.argv.includes('show')
+          ? [
+              'diff --git a/src/a.ts b/src/a.ts',
+              '--- a/src/a.ts',
+              '+++ b/src/a.ts',
+              '@@ -1,2 +1,2 @@',
+              '-old line',
+              '+new line',
+              ' context',
+              '',
+            ].join('\n')
+          : '',
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open:src/a.ts' })
+
+  expect(runs.map(argv => argv.join(' '))).toContain(
+    `git -C /repo show --format= --no-color --first-parent -U3 ${COMMIT.hash} -- src/a.ts`,
+  )
+  expect((await ui.find({ type: 'Text', text: '+new line' }))?.text).toBe(
+    '+new line',
+  )
+  expect((await ui.find({ type: 'Text', text: '-old line' }))?.text).toBe(
+    '-old line',
+  )
+  expect((await ui.find({ type: 'Text', text: '提交 diff' }))?.text).toBe(
+    '提交 diff',
+  )
+
+  await ui.press({ key: 'open:src/a.ts' })
+  expect(await ui.find({ type: 'Text', text: '+new line' })).toBeUndefined()
   await ui.unmount()
 })
 
